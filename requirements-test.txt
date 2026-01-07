@@ -1,0 +1,6 @@
+# Test dependencies
+pytest>=7.0.0
+pytest-timeout>=2.0.0
+
+# Core dependencies (from backend/requirements.txt)
+-r backend/requirements.txt
