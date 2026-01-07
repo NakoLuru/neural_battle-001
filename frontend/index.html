@@ -423,7 +423,11 @@
                         <span>注意力热力图</span>
                     </div>
                 </div>
-                <div class="attention-toggle" style="margin-top: 8px;">
+                <div class="view-toggles" style="margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap;">
+                    <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                        <input type="checkbox" id="fullViewToggle" checked style="cursor: pointer;">
+                        <span style="color: #b0aea5; font-size: 0.85em;">全局视野</span>
+                    </label>
                     <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
                         <input type="checkbox" id="attentionToggle" checked style="cursor: pointer;">
                         <span style="color: #b0aea5; font-size: 0.85em;">显示AI注意力</span>
@@ -521,6 +525,9 @@
         let currentAttentionMap = null;
         let attentionCenter = null;
         let showAttention = true;  // Toggle for attention overlay
+
+        // Full view mode (shows entire 75x75 map vs local 31x31 view)
+        let fullViewMode = true;  // Default ON - shows full map
 
         // Canvas contexts
         const gameCanvas = document.getElementById('gameCanvas');
@@ -794,8 +801,25 @@
         function drawGame() {
             if (!currentGameState) return;
 
-            const gridSize = currentGameState.grid_size;
-            const cellSize = gameCanvas.width / gridSize;
+            const fullGridSize = currentGameState.grid_size;
+            const localViewSize = 31;  // Fixed local view size
+
+            // Determine actual view parameters based on mode
+            let viewGridSize, viewStartX, viewStartY;
+            if (fullViewMode) {
+                viewGridSize = fullGridSize;
+                viewStartX = 0;
+                viewStartY = 0;
+            } else {
+                // Local view centered on evader
+                viewGridSize = localViewSize;
+                const [ex, ey] = currentGameState.evader_pos;
+                const halfView = Math.floor(localViewSize / 2);
+                viewStartX = ex - halfView;
+                viewStartY = ey - halfView;
+            }
+
+            const cellSize = gameCanvas.width / viewGridSize;
 
             // Clear canvas
             gameCtx.fillStyle = colors.dark;
@@ -804,7 +828,7 @@
             // Draw grid lines
             gameCtx.strokeStyle = colors.border;
             gameCtx.lineWidth = 1;
-            for (let i = 0; i <= gridSize; i++) {
+            for (let i = 0; i <= viewGridSize; i++) {
                 gameCtx.beginPath();
                 gameCtx.moveTo(i * cellSize, 0);
                 gameCtx.lineTo(i * cellSize, gameCanvas.height);
@@ -815,14 +839,21 @@
                 gameCtx.stroke();
             }
 
-            // Draw obstacles
-            for (let i = 0; i < gridSize; i++) {
-                for (let j = 0; j < gridSize; j++) {
-                    if (currentGameState.obstacles[i][j] === 1) {
-                        gameCtx.fillStyle = '#3d3d3a';
+            // Draw obstacles (and out-of-bounds as walls in local view)
+            for (let vi = 0; vi < viewGridSize; vi++) {
+                for (let vj = 0; vj < viewGridSize; vj++) {
+                    const gi = viewStartX + vi;  // Grid i coordinate
+                    const gj = viewStartY + vj;  // Grid j coordinate
+
+                    // Check if out of bounds (treat as wall) or has obstacle
+                    const isOutOfBounds = gi < 0 || gi >= fullGridSize || gj < 0 || gj >= fullGridSize;
+                    const isObstacle = !isOutOfBounds && currentGameState.obstacles[gi][gj] === 1;
+
+                    if (isOutOfBounds || isObstacle) {
+                        gameCtx.fillStyle = isOutOfBounds ? '#2d2d2a' : '#3d3d3a';
                         gameCtx.fillRect(
-                            j * cellSize + 2,
-                            i * cellSize + 2,
+                            vj * cellSize + 2,
+                            vi * cellSize + 2,
                             cellSize - 4,
                             cellSize - 4
                         );
@@ -832,14 +863,14 @@
 
             // Draw attention heatmap if available
             if (showAttention && currentAttentionMap && attentionCenter) {
-                const viewSize = currentAttentionMap.length;  // 31x31
-                const halfView = Math.floor(viewSize / 2);
-                const [ex, ey] = attentionCenter;
+                const attnViewSize = currentAttentionMap.length;  // 31x31
+                const halfAttnView = Math.floor(attnViewSize / 2);
+                const [attnCenterX, attnCenterY] = attentionCenter;
 
                 // Find max attention value for normalization
                 let maxAttn = 0;
-                for (let i = 0; i < viewSize; i++) {
-                    for (let j = 0; j < viewSize; j++) {
+                for (let i = 0; i < attnViewSize; i++) {
+                    for (let j = 0; j < attnViewSize; j++) {
                         if (currentAttentionMap[i][j] > maxAttn) {
                             maxAttn = currentAttentionMap[i][j];
                         }
@@ -850,14 +881,23 @@
                 gameCtx.save();
                 gameCtx.globalAlpha = 0.6;
 
-                for (let i = 0; i < viewSize; i++) {
-                    for (let j = 0; j < viewSize; j++) {
-                        // Convert local view coordinates to grid coordinates
-                        const gridX = ex - halfView + i;
-                        const gridY = ey - halfView + j;
+                for (let i = 0; i < attnViewSize; i++) {
+                    for (let j = 0; j < attnViewSize; j++) {
+                        // Convert attention map coordinates to grid coordinates
+                        const gridX = attnCenterX - halfAttnView + i;
+                        const gridY = attnCenterY - halfAttnView + j;
 
-                        // Skip if out of bounds
-                        if (gridX < 0 || gridX >= gridSize || gridY < 0 || gridY >= gridSize) {
+                        // Skip if out of grid bounds
+                        if (gridX < 0 || gridX >= fullGridSize || gridY < 0 || gridY >= fullGridSize) {
+                            continue;
+                        }
+
+                        // Convert grid coordinates to view coordinates
+                        const viewX = gridX - viewStartX;
+                        const viewY = gridY - viewStartY;
+
+                        // Skip if outside current view
+                        if (viewX < 0 || viewX >= viewGridSize || viewY < 0 || viewY >= viewGridSize) {
                             continue;
                         }
 
@@ -884,8 +924,8 @@
 
                             gameCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${normalizedAttn * 0.7})`;
                             gameCtx.fillRect(
-                                gridY * cellSize,
-                                gridX * cellSize,
+                                viewY * cellSize,
+                                viewX * cellSize,
                                 cellSize,
                                 cellSize
                             );
@@ -900,14 +940,29 @@
             const appleRadius = Math.max(2, cellSize / 2 - 2);
             const agentRadius = Math.max(2, cellSize / 2 - 1);
 
-            // Draw apple
-            if (currentGameState.apple_pos) {
-                const [ax, ay] = currentGameState.apple_pos;
+            // Helper to convert grid coordinates to view coordinates
+            function gridToView(gx, gy) {
+                return [gx - viewStartX, gy - viewStartY];
+            }
+
+            // Helper to check if grid position is in current view
+            function isInView(gx, gy) {
+                const [vx, vy] = gridToView(gx, gy);
+                return vx >= 0 && vx < viewGridSize && vy >= 0 && vy < viewGridSize;
+            }
+
+            // Draw all apples (support for multiple apples)
+            const applePositions = currentGameState.apple_positions ||
+                                   (currentGameState.apple_pos ? [currentGameState.apple_pos] : []);
+            for (const applePos of applePositions) {
+                const [ax, ay] = applePos;
+                if (!isInView(ax, ay)) continue;
+                const [vax, vay] = gridToView(ax, ay);
                 gameCtx.fillStyle = colors.blue;
                 gameCtx.beginPath();
                 gameCtx.arc(
-                    ay * cellSize + cellSize / 2,
-                    ax * cellSize + cellSize / 2,
+                    vay * cellSize + cellSize / 2,
+                    vax * cellSize + cellSize / 2,
                     appleRadius,
                     0,
                     Math.PI * 2
@@ -917,63 +972,72 @@
 
             // Draw evader (AI agent)
             const [ex, ey] = currentGameState.evader_pos;
-            gameCtx.fillStyle = colors.green;
-            gameCtx.beginPath();
-            gameCtx.arc(
-                ey * cellSize + cellSize / 2,
-                ex * cellSize + cellSize / 2,
-                agentRadius,
-                0,
-                Math.PI * 2
-            );
-            gameCtx.fill();
+            if (isInView(ex, ey)) {
+                const [vex, vey] = gridToView(ex, ey);
+                gameCtx.fillStyle = colors.green;
+                gameCtx.beginPath();
+                gameCtx.arc(
+                    vey * cellSize + cellSize / 2,
+                    vex * cellSize + cellSize / 2,
+                    agentRadius,
+                    0,
+                    Math.PI * 2
+                );
+                gameCtx.fill();
+            }
 
             // Draw chaser (rule AI)
             const [cx, cy] = currentGameState.chaser_pos;
-            gameCtx.fillStyle = colors.orange;
-            gameCtx.beginPath();
-            gameCtx.arc(
-                cy * cellSize + cellSize / 2,
-                cx * cellSize + cellSize / 2,
-                agentRadius,
-                0,
-                Math.PI * 2
-            );
-            gameCtx.fill();
+            if (isInView(cx, cy)) {
+                const [vcx, vcy] = gridToView(cx, cy);
+                gameCtx.fillStyle = colors.orange;
+                gameCtx.beginPath();
+                gameCtx.arc(
+                    vcy * cellSize + cellSize / 2,
+                    vcx * cellSize + cellSize / 2,
+                    agentRadius,
+                    0,
+                    Math.PI * 2
+                );
+                gameCtx.fill();
+            }
 
-            // Draw vision range highlight (glow effect instead of fog)
-            const viewSize = 31;  // Local view size
-            const viewRadius = (viewSize / 2) * cellSize;
-            const evaderCenterX = ey * cellSize + cellSize / 2;
-            const evaderCenterY = ex * cellSize + cellSize / 2;
+            // Draw vision range highlight (glow effect instead of fog) - only in full view mode
+            if (fullViewMode) {
+                const visionSize = 31;  // Local view size
+                const visionRadius = (visionSize / 2) * cellSize;
+                const [vex, vey] = gridToView(ex, ey);
+                const evaderCenterX = vey * cellSize + cellSize / 2;
+                const evaderCenterY = vex * cellSize + cellSize / 2;
 
-            // Create radial gradient for glow effect
-            gameCtx.save();
-            gameCtx.globalCompositeOperation = 'lighter';
+                // Create radial gradient for glow effect
+                gameCtx.save();
+                gameCtx.globalCompositeOperation = 'lighter';
 
-            const glowGradient = gameCtx.createRadialGradient(
-                evaderCenterX, evaderCenterY, 0,
-                evaderCenterX, evaderCenterY, viewRadius
-            );
-            glowGradient.addColorStop(0, 'rgba(120, 140, 93, 0.15)');   // Center glow (green tint)
-            glowGradient.addColorStop(0.5, 'rgba(120, 140, 93, 0.08)'); // Mid
-            glowGradient.addColorStop(0.8, 'rgba(120, 140, 93, 0.03)'); // Fade
-            glowGradient.addColorStop(1, 'rgba(120, 140, 93, 0)');      // Edge transparent
+                const glowGradient = gameCtx.createRadialGradient(
+                    evaderCenterX, evaderCenterY, 0,
+                    evaderCenterX, evaderCenterY, visionRadius
+                );
+                glowGradient.addColorStop(0, 'rgba(120, 140, 93, 0.15)');   // Center glow (green tint)
+                glowGradient.addColorStop(0.5, 'rgba(120, 140, 93, 0.08)'); // Mid
+                glowGradient.addColorStop(0.8, 'rgba(120, 140, 93, 0.03)'); // Fade
+                glowGradient.addColorStop(1, 'rgba(120, 140, 93, 0)');      // Edge transparent
 
-            gameCtx.fillStyle = glowGradient;
-            gameCtx.beginPath();
-            gameCtx.arc(evaderCenterX, evaderCenterY, viewRadius, 0, Math.PI * 2);
-            gameCtx.fill();
-            gameCtx.restore();
+                gameCtx.fillStyle = glowGradient;
+                gameCtx.beginPath();
+                gameCtx.arc(evaderCenterX, evaderCenterY, visionRadius, 0, Math.PI * 2);
+                gameCtx.fill();
+                gameCtx.restore();
 
-            // Draw vision range indicator (subtle circle)
-            gameCtx.strokeStyle = 'rgba(120, 140, 93, 0.4)';
-            gameCtx.lineWidth = 2;
-            gameCtx.setLineDash([5, 5]);
-            gameCtx.beginPath();
-            gameCtx.arc(evaderCenterX, evaderCenterY, viewRadius, 0, Math.PI * 2);
-            gameCtx.stroke();
-            gameCtx.setLineDash([]);
+                // Draw vision range indicator (subtle circle)
+                gameCtx.strokeStyle = 'rgba(120, 140, 93, 0.4)';
+                gameCtx.lineWidth = 2;
+                gameCtx.setLineDash([5, 5]);
+                gameCtx.beginPath();
+                gameCtx.arc(evaderCenterX, evaderCenterY, visionRadius, 0, Math.PI * 2);
+                gameCtx.stroke();
+                gameCtx.setLineDash([]);
+            }
         }
 
         // Draw network visualization
@@ -1230,6 +1294,11 @@
         document.getElementById('attentionToggle').addEventListener('change', (e) => {
             showAttention = e.target.checked;
             drawGame();  // Redraw to show/hide attention
+        });
+
+        document.getElementById('fullViewToggle').addEventListener('change', (e) => {
+            fullViewMode = e.target.checked;
+            drawGame();  // Redraw with new view mode
         });
 
         // Initialize

@@ -15,6 +15,7 @@ class GameConfig:
     """Game configuration"""
     grid_size: int = 75  # 5x larger map
     num_obstacles: int = 80  # More obstacles for larger map
+    num_apples: int = 10  # Number of apples on the map
     max_steps: int = 0  # 0 = unlimited
     chaser_speed: float = 0.8  # Probability chaser moves optimally
     apple_reward: float = 600.0  # Reward for eating apple
@@ -94,8 +95,14 @@ class GameEnv:
                           2 * self.grid_size // 3, self.grid_size)
         )
 
-        # Place apple
-        self.apple_pos = self._spawn_apple()
+        # Place multiple apples
+        self.apple_positions = []
+        for _ in range(self.config.num_apples):
+            apple = self._spawn_apple()
+            self.apple_positions.append(apple)
+
+        # Keep apple_pos for backward compatibility (points to nearest apple)
+        self.apple_pos = self._get_nearest_apple()
 
         self.steps = 0
         self.done = False
@@ -103,8 +110,8 @@ class GameEnv:
         self.apples_eaten = 0
         self.total_reward = 0.0
 
-        # Tracking for shaping rewards
-        self.prev_apple_dist = self._manhattan_distance(self.evader_pos, self.apple_pos)
+        # Tracking for shaping rewards (use nearest apple)
+        self.prev_apple_dist = self._get_nearest_apple_distance()
         self.prev_chaser_dist = self._manhattan_distance(self.evader_pos, self.chaser_pos)
         self.prev_evader_pos = self.evader_pos.copy()
         self.consecutive_wall_hits = 0
@@ -184,6 +191,20 @@ class GameEnv:
 
         raise RuntimeError("No empty position found on grid")
 
+    def _get_nearest_apple(self) -> List[int]:
+        """Get the nearest apple position to evader."""
+        if not self.apple_positions:
+            return [0, 0]  # Fallback
+        nearest = min(self.apple_positions,
+                      key=lambda p: self._manhattan_distance(self.evader_pos, p))
+        return nearest
+
+    def _get_nearest_apple_distance(self) -> int:
+        """Get distance to nearest apple."""
+        if not self.apple_positions:
+            return 0
+        return min(self._manhattan_distance(self.evader_pos, p) for p in self.apple_positions)
+
     def _spawn_apple(self) -> List[int]:
         """Spawn apple based on config setting."""
         if self.config.apple_near_chaser:
@@ -193,7 +214,11 @@ class GameEnv:
 
     def _spawn_apple_random(self) -> List[int]:
         """Spawn apple at a random empty position."""
-        return self._find_empty_position_excluding([self.evader_pos, self.chaser_pos])
+        # Exclude evader, chaser, and existing apples
+        exclude = [self.evader_pos, self.chaser_pos]
+        if hasattr(self, 'apple_positions'):
+            exclude.extend(self.apple_positions)
+        return self._find_empty_position_excluding(exclude)
 
     def _spawn_apple_near_chaser(self) -> List[int]:
         """Spawn apple near the chaser."""
@@ -231,6 +256,9 @@ class GameEnv:
         """Get a single frame of state (without stacking)."""
         ex, ey = self.evader_pos
         cx, cy = self.chaser_pos
+
+        # Use nearest apple for direction/distance features
+        self.apple_pos = self._get_nearest_apple()
         ax, ay = self.apple_pos
 
         # Normalized positions
@@ -272,10 +300,11 @@ class GameEnv:
                     # Out of bounds = wall
                     local_view[i, j] = 1
 
-                # Mark chaser and apple in local view
+                # Mark chaser in local view
                 if [gx, gy] == self.chaser_pos:
                     local_view[i, j] = 2  # Chaser
-                elif [gx, gy] == self.apple_pos:
+                # Mark all apples in local view
+                elif [gx, gy] in self.apple_positions:
                     local_view[i, j] = 3  # Apple
 
         # Normalize local view
@@ -383,19 +412,29 @@ class GameEnv:
         else:
             self.consecutive_stuck = 0
 
-        # Check if ate apple
+        # Check if ate any apple
         ate_apple = False
-        if self.evader_pos == self.apple_pos:
+        eaten_apple_idx = None
+        for idx, apple in enumerate(self.apple_positions):
+            if self.evader_pos == apple:
+                eaten_apple_idx = idx
+                break
+
+        if eaten_apple_idx is not None:
             reward += self.config.apple_reward
             self.apples_eaten += 1
             ate_apple = True
-            # Spawn new apple
-            self.apple_pos = self._spawn_apple()
+            # Remove eaten apple and spawn new one
+            self.apple_positions.pop(eaten_apple_idx)
+            new_apple = self._spawn_apple()
+            self.apple_positions.append(new_apple)
+            # Update nearest apple reference
+            self.apple_pos = self._get_nearest_apple()
             # Reset apple distance tracking
-            self.prev_apple_dist = self._manhattan_distance(self.evader_pos, self.apple_pos)
+            self.prev_apple_dist = self._get_nearest_apple_distance()
         else:
-            # Distance shaping for apple (reward getting closer)
-            curr_apple_dist = self._manhattan_distance(self.evader_pos, self.apple_pos)
+            # Distance shaping for apple (reward getting closer to nearest)
+            curr_apple_dist = self._get_nearest_apple_distance()
             apple_dist_delta = self.prev_apple_dist - curr_apple_dist  # positive if closer
             reward += apple_dist_delta * self.config.apple_distance_coef
             self.prev_apple_dist = curr_apple_dist
@@ -536,7 +575,8 @@ class GameEnv:
             'obstacles': self.grid.tolist(),
             'evader_pos': self.evader_pos,
             'chaser_pos': self.chaser_pos,
-            'apple_pos': self.apple_pos,
+            'apple_pos': self.apple_pos,  # Nearest apple (backward compat)
+            'apple_positions': [pos.copy() for pos in self.apple_positions],  # All apples
             'steps': self.steps,
             'done': self.done,
             'caught': self.caught,
