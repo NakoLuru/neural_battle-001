@@ -425,6 +425,10 @@ class A2CTrainer:
             log_prob = log_prob.item()
             value = value.item()
 
+            # Save evader position before step (for attention visualization)
+            # This ensures attention_center matches the state used to compute attention_map
+            evader_pos_before_step = self.env.evader_pos.copy()
+
             # Take step
             next_state, reward, done, info = self.env.step(action)
 
@@ -458,7 +462,8 @@ class A2CTrainer:
                     # Convert to list for JSON serialization, downsample for efficiency
                     # Attention is relative to evader's view (31x31 centered on evader)
                     callback_data['attention_map'] = attention_map.tolist()
-                    callback_data['attention_center'] = self.env.evader_pos.copy()
+                    # Use position before step to match the state used for attention computation
+                    callback_data['attention_center'] = evader_pos_before_step
                 self.on_step_callback(callback_data)
 
             state = torch.FloatTensor(next_state).to(self.device)
