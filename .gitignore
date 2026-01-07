@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Cache
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Models (large files)
+models/
+models_0ld/
+models_old2/
+models_old3/
+
+# Generated files
+generated_images/
+
+# Environment
+.env
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

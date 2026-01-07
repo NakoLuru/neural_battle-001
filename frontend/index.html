@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neural Battle - AI 训练可视化</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&family=Noto+Sans+SC:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Noto Sans SC', 'Poppins', system-ui, sans-serif;
+            background: #f8f5e8;
+            color: #141413;
+            min-height: 100vh;
+            padding: 24px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 32px;
+        }
+
+        h1 {
+            font-family: 'Poppins', sans-serif;
+            font-size: 2.5em;
+            font-weight: 500;
+            color: #141413;
+            letter-spacing: 1px;
+        }
+
+        h1 span {
+            color: #d97757;
+        }
+
+        .status-bar {
+            display: flex;
+            justify-content: center;
+            gap: 32px;
+            margin-top: 16px;
+            font-size: 0.9em;
+            color: #5a5955;
+        }
+
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #c5c2b8;
+        }
+
+        .status-dot.connected {
+            background: #788c5d;
+            box-shadow: 0 0 12px rgba(120, 140, 93, 0.6);
+        }
+
+        .status-dot.training {
+            background: #d97757;
+            animation: pulse 1.2s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.6; transform: scale(0.95); }
+        }
+
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+        }
+
+        .panel {
+            background: #fffef8;
+            border-radius: 16px;
+            padding: 24px;
+            border: 1px solid #e8e5d8;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+        }
+
+        .panel-title {
+            font-family: 'Poppins', sans-serif;
+            font-size: 0.85em;
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: #7a7870;
+            margin-bottom: 16px;
+        }
+
+        /* Game Canvas */
+        .game-panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #gameCanvas {
+            background: #2a2a28;
+            border-radius: 12px;
+            border: 1px solid #e8e5d8;
+        }
+
+        .game-info {
+            display: flex;
+            gap: 40px;
+            margin-top: 20px;
+        }
+
+        .game-info-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .game-info-value {
+            font-family: 'Poppins', sans-serif;
+            font-size: 1.8em;
+            font-weight: 600;
+            color: #141413;
+        }
+
+        .game-info-label {
+            color: #7a7870;
+            font-size: 0.8em;
+            margin-top: 4px;
+        }
+
+        /* Controls */
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-top: 24px;
+        }
+
+        button {
+            font-family: 'Noto Sans SC', 'Poppins', sans-serif;
+            background: #e8e5d8;
+            border: 1px solid #d5d2c5;
+            color: #141413;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.9em;
+            font-weight: 500;
+            transition: all 0.2s ease;
+        }
+
+        button:hover {
+            background: #dcd9cc;
+            border-color: #c5c2b5;
+        }
+
+        button.primary {
+            background: #d97757;
+            color: #141413;
+            border-color: #d97757;
+        }
+
+        button.primary:hover {
+            background: #e08868;
+            border-color: #e08868;
+        }
+
+        button.secondary {
+            background: #6a9bcc;
+            color: #141413;
+            border-color: #6a9bcc;
+        }
+
+        button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        /* Speed Control */
+        .speed-control {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-top: 16px;
+        }
+
+        .speed-control label {
+            color: #5a5955;
+            font-size: 0.85em;
+        }
+
+        .speed-control input[type="range"] {
+            width: 120px;
+            height: 6px;
+            -webkit-appearance: none;
+            background: #d5d2c5;
+            border-radius: 3px;
+            outline: none;
+        }
+
+        .speed-control input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #d97757;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+
+        /* Charts */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+
+        .chart-container {
+            height: 180px;
+            position: relative;
+        }
+
+        /* Network Visualization */
+        .network-panel {
+            grid-column: span 2;
+        }
+
+        #networkCanvas {
+            width: 100%;
+            height: 140px;
+            background: #2a2a28;
+            border-radius: 12px;
+        }
+
+        /* Stats */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+            margin-top: 20px;
+        }
+
+        .stat-card {
+            background: #f0ede0;
+            padding: 16px;
+            border-radius: 12px;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-family: 'Poppins', sans-serif;
+            font-size: 1.6em;
+            font-weight: 600;
+            color: #d97757;
+        }
+
+        .stat-label {
+            font-size: 0.75em;
+            color: #5a5955;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-top: 6px;
+        }
+
+        /* Model Management */
+        .model-section {
+            margin-top: 24px;
+            padding-top: 24px;
+            border-top: 1px solid #e8e5d8;
+        }
+
+        .model-list {
+            max-height: 140px;
+            overflow-y: auto;
+            margin-top: 12px;
+        }
+
+        .model-list::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .model-list::-webkit-scrollbar-track {
+            background: #f0ede0;
+        }
+
+        .model-list::-webkit-scrollbar-thumb {
+            background: #c5c2b5;
+            border-radius: 3px;
+        }
+
+        .model-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 14px;
+            background: #f0ede0;
+            border-radius: 8px;
+            margin-bottom: 8px;
+        }
+
+        .model-name {
+            font-size: 0.9em;
+            color: #141413;
+        }
+
+        .model-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .model-actions button {
+            padding: 6px 14px;
+            font-size: 0.8em;
+        }
+
+        /* Legend */
+        .legend {
+            display: flex;
+            gap: 24px;
+            margin-top: 16px;
+            font-size: 0.85em;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .legend-color {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+        }
+
+        .legend-color.evader {
+            background: #788c5d;
+        }
+
+        .legend-color.chaser {
+            background: #d97757;
+        }
+
+        .legend-color.obstacle {
+            background: #5a5955;
+        }
+
+        .legend-color.apple {
+            background: #6a9bcc;
+        }
+
+        .legend span {
+            color: #5a5955;
+        }
+
+        /* Responsive */
+        @media (max-width: 1000px) {
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+            .network-panel {
+                grid-column: span 1;
+            }
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Neural <span>Battle</span></h1>
+            <div class="status-bar">
+                <div class="status-item">
+                    <div class="status-dot" id="connectionDot"></div>
+                    <span id="connectionStatus">未连接</span>
+                </div>
+                <div class="status-item">
+                    <div class="status-dot" id="trainingDot"></div>
+                    <span id="trainingStatus">空闲</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="main-grid">
+            <!-- Game Panel -->
+            <div class="panel game-panel">
+                <div class="panel-title">游戏场景</div>
+                <canvas id="gameCanvas" width="600" height="600"></canvas>
+                <div class="legend">
+                    <div class="legend-item">
+                        <div class="legend-color evader"></div>
+                        <span>躲避者 (AI)</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color chaser"></div>
+                        <span>追逐者</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color apple"></div>
+                        <span>苹果 (+150)</span>
+                    </div>
+                    <div class="legend-item">
+                        <div class="legend-color obstacle"></div>
+                        <span>障碍物</span>
+                    </div>
+                </div>
+                <div class="game-info">
+                    <div class="game-info-item">
+                        <div class="game-info-value" id="episodeNum">0</div>
+                        <div class="game-info-label">回合</div>
+                    </div>
+                    <div class="game-info-item">
+                        <div class="game-info-value" id="stepNum">0</div>
+                        <div class="game-info-label">步数</div>
+                    </div>
+                    <div class="game-info-item">
+                        <div class="game-info-value" id="applesEaten">0</div>
+                        <div class="game-info-label">苹果</div>
+                    </div>
+                </div>
+                <div class="controls">
+                    <button id="startBtn" class="primary">开始训练</button>
+                    <button id="pauseBtn" disabled>暂停</button>
+                    <button id="stopBtn" disabled>停止</button>
+                    <button id="demoBtn" class="secondary" disabled>演示</button>
+                </div>
+                <div class="speed-control">
+                    <label>速度:</label>
+                    <input type="range" id="speedSlider" min="0.5" max="5" step="0.5" value="1">
+                    <span id="speedValue">1x</span>
+                </div>
+            </div>
+
+            <!-- Charts Panel -->
+            <div class="panel">
+                <div class="panel-title">训练进度</div>
+                <div class="charts-grid">
+                    <div class="chart-container">
+                        <canvas id="rewardChart"></canvas>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="survivalChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-value" id="avgReward">0</div>
+                        <div class="stat-label">平均奖励</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value" id="avgLength">0</div>
+                        <div class="stat-label">平均步数</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value" id="totalSteps">0</div>
+                        <div class="stat-label">总步数</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value" id="entropy">0</div>
+                        <div class="stat-label">熵值</div>
+                    </div>
+                </div>
+
+                <div class="model-section">
+                    <div class="panel-title">模型管理</div>
+                    <div class="controls">
+                        <button id="saveBtn" disabled>保存模型</button>
+                        <button id="refreshModelsBtn">刷新列表</button>
+                    </div>
+                    <div class="model-list" id="modelList">
+                        <div style="color: #7a7870; font-size: 0.9em;">暂无保存的模型</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Network Visualization -->
+            <div class="panel network-panel">
+                <div class="panel-title">神经网络结构</div>
+                <canvas id="networkCanvas"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // WebSocket connection
+        let ws = null;
+        let isTraining = false;
+        let isPaused = false;
+        let isDemo = false;
+        let hasModelLoaded = false;
+        let currentGameState = null;
+        let networkInfo = null;
+
+        // Canvas contexts
+        const gameCanvas = document.getElementById('gameCanvas');
+        const gameCtx = gameCanvas.getContext('2d');
+        const networkCanvas = document.getElementById('networkCanvas');
+        const networkCtx = networkCanvas.getContext('2d');
+
+        // Anthropic brand colors
+        const colors = {
+            dark: '#141413',
+            light: '#faf9f5',
+            midGray: '#b0aea5',
+            lightGray: '#e8e6dc',
+            orange: '#d97757',
+            blue: '#6a9bcc',
+            green: '#788c5d',
+            panel: '#1e1e1c',
+            border: '#2d2d2a'
+        };
+
+        // Chart instances
+        let rewardChart = null;
+        let survivalChart = null;
+
+        // Initialize charts
+        function initCharts() {
+            const chartOptions = {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { duration: 0 },
+                scales: {
+                    x: {
+                        display: true,
+                        grid: { color: colors.border },
+                        ticks: { color: colors.midGray }
+                    },
+                    y: {
+                        display: true,
+                        grid: { color: colors.border },
+                        ticks: { color: colors.midGray }
+                    }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            };
+
+            rewardChart = new Chart(document.getElementById('rewardChart'), {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '回合奖励',
+                        data: [],
+                        borderColor: colors.orange,
+                        backgroundColor: 'rgba(217, 119, 87, 0.1)',
+                        fill: true,
+                        tension: 0.4,
+                        pointRadius: 0,
+                    }]
+                },
+                options: {
+                    ...chartOptions,
+                    plugins: {
+                        ...chartOptions.plugins,
+                        title: {
+                            display: true,
+                            text: '回合奖励',
+                            color: colors.midGray,
+                            font: { size: 12, family: 'Noto Sans SC' }
+                        }
+                    }
+                }
+            });
+
+            survivalChart = new Chart(document.getElementById('survivalChart'), {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '苹果数量',
+                        data: [],
+                        borderColor: colors.blue,
+                        backgroundColor: 'rgba(106, 155, 204, 0.1)',
+                        fill: true,
+                        tension: 0.4,
+                        pointRadius: 0,
+                    }]
+                },
+                options: {
+                    ...chartOptions,
+                    scales: {
+                        ...chartOptions.scales,
+                        y: {
+                            ...chartOptions.scales.y,
+                            min: 0,
+                        }
+                    },
+                    plugins: {
+                        ...chartOptions.plugins,
+                        title: {
+                            display: true,
+                            text: '每回合苹果数',
+                            color: colors.midGray,
+                            font: { size: 12, family: 'Noto Sans SC' }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Connect to WebSocket
+        function connect() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws`;
+
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                console.log('Connected to server');
+                document.getElementById('connectionDot').classList.add('connected');
+                document.getElementById('connectionStatus').textContent = '已连接';
+            };
+
+            ws.onclose = () => {
+                console.log('Disconnected from server');
+                document.getElementById('connectionDot').classList.remove('connected');
+                document.getElementById('connectionStatus').textContent = '未连接';
+                setTimeout(connect, 3000);
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+            };
+
+            ws.onmessage = (event) => {
+                const message = JSON.parse(event.data);
+                handleMessage(message);
+            };
+        }
+
+        // Handle incoming messages
+        function handleMessage(message) {
+            switch (message.type) {
+                case 'connected':
+                    updateModelList(message.models);
+                    break;
+
+                case 'training_started':
+                    isTraining = true;
+                    hasModelLoaded = true;
+                    networkInfo = message.network_info;
+                    updateUIState();
+                    drawNetwork();
+                    break;
+
+                case 'training_stopped':
+                    isTraining = false;
+                    updateUIState();
+                    break;
+
+                case 'training_paused':
+                    isPaused = true;
+                    updateUIState();
+                    break;
+
+                case 'training_resumed':
+                    isPaused = false;
+                    updateUIState();
+                    break;
+
+                case 'game_step':
+                    currentGameState = message.data.game_state;
+                    drawGame();
+                    document.getElementById('stepNum').textContent = message.data.total_steps;
+                    if (currentGameState.apples_eaten !== undefined) {
+                        document.getElementById('applesEaten').textContent = currentGameState.apples_eaten;
+                    }
+                    break;
+
+                case 'episode_end':
+                    // Show final game state (caught frame)
+                    if (message.data.final_game_state) {
+                        currentGameState = message.data.final_game_state;
+                        drawGame();
+                    }
+                    updateStats(message.stats);
+                    updateCharts(message.stats);
+                    document.getElementById('episodeNum').textContent = message.data.episode;
+                    document.getElementById('stepNum').textContent = message.data.length;
+                    break;
+
+                case 'demo_started':
+                    console.log('Demo started...');
+                    isDemo = true;
+                    updateUIState();
+                    document.getElementById('trainingStatus').textContent = 'Demo';
+                    document.getElementById('trainingDot').classList.add('training');
+                    break;
+
+                case 'demo_frame':
+                    console.log('Demo frame received, step:', message.step);
+                    currentGameState = message.data;
+                    drawGame();
+                    if (message.step !== undefined) {
+                        document.getElementById('stepNum').textContent = message.step;
+                    }
+                    break;
+
+                case 'demo_end':
+                    isDemo = false;
+                    updateUIState();
+                    document.getElementById('trainingStatus').textContent = 'Idle';
+                    document.getElementById('trainingDot').classList.remove('training');
+                    const result = message.survived ? 'Survived!' : 'Caught!';
+                    console.log(`Demo ended: ${result} (${message.steps} steps)`);
+                    alert(`Demo ended: ${result} (${message.steps} steps)`);
+                    break;
+
+                case 'demo_cancelled':
+                    isDemo = false;
+                    updateUIState();
+                    document.getElementById('trainingStatus').textContent = 'Idle';
+                    document.getElementById('trainingDot').classList.remove('training');
+                    console.log('Demo cancelled');
+                    break;
+
+                case 'demo_stopped':
+                    isDemo = false;
+                    updateUIState();
+                    document.getElementById('trainingStatus').textContent = 'Idle';
+                    document.getElementById('trainingDot').classList.remove('training');
+                    break;
+
+                case 'model_saved':
+                    alert(`模型已保存: ${message.name}`);
+                    updateModelList(message.models);
+                    break;
+
+                case 'model_loaded':
+                    networkInfo = message.network_info;
+                    hasModelLoaded = true;
+                    updateStats(message.stats);
+                    updateChartsFromHistory(message.history);
+                    drawNetwork();
+                    document.getElementById('demoBtn').disabled = false;
+                    break;
+
+                case 'models_list':
+                    updateModelList(message.models);
+                    break;
+
+                case 'stats':
+                    updateStats(message.stats);
+                    updateChartsFromHistory(message.history);
+                    break;
+
+                case 'error':
+                    console.error('Server error:', message.message);
+                    alert(`错误: ${message.message}`);
+                    break;
+            }
+        }
+
+        // Draw game state
+        function drawGame() {
+            if (!currentGameState) return;
+
+            const gridSize = currentGameState.grid_size;
+            const cellSize = gameCanvas.width / gridSize;
+
+            // Clear canvas
+            gameCtx.fillStyle = colors.dark;
+            gameCtx.fillRect(0, 0, gameCanvas.width, gameCanvas.height);
+
+            // Draw grid lines
+            gameCtx.strokeStyle = colors.border;
+            gameCtx.lineWidth = 1;
+            for (let i = 0; i <= gridSize; i++) {
+                gameCtx.beginPath();
+                gameCtx.moveTo(i * cellSize, 0);
+                gameCtx.lineTo(i * cellSize, gameCanvas.height);
+                gameCtx.stroke();
+                gameCtx.beginPath();
+                gameCtx.moveTo(0, i * cellSize);
+                gameCtx.lineTo(gameCanvas.width, i * cellSize);
+                gameCtx.stroke();
+            }
+
+            // Draw obstacles
+            for (let i = 0; i < gridSize; i++) {
+                for (let j = 0; j < gridSize; j++) {
+                    if (currentGameState.obstacles[i][j] === 1) {
+                        gameCtx.fillStyle = '#3d3d3a';
+                        gameCtx.fillRect(
+                            j * cellSize + 2,
+                            i * cellSize + 2,
+                            cellSize - 4,
+                            cellSize - 4
+                        );
+                    }
+                }
+            }
+
+            // Calculate radii with minimum values to prevent negative radius errors
+            const appleRadius = Math.max(2, cellSize / 2 - 2);
+            const agentRadius = Math.max(2, cellSize / 2 - 1);
+
+            // Draw apple
+            if (currentGameState.apple_pos) {
+                const [ax, ay] = currentGameState.apple_pos;
+                gameCtx.fillStyle = colors.blue;
+                gameCtx.beginPath();
+                gameCtx.arc(
+                    ay * cellSize + cellSize / 2,
+                    ax * cellSize + cellSize / 2,
+                    appleRadius,
+                    0,
+                    Math.PI * 2
+                );
+                gameCtx.fill();
+            }
+
+            // Draw evader (AI agent)
+            const [ex, ey] = currentGameState.evader_pos;
+            gameCtx.fillStyle = colors.green;
+            gameCtx.beginPath();
+            gameCtx.arc(
+                ey * cellSize + cellSize / 2,
+                ex * cellSize + cellSize / 2,
+                agentRadius,
+                0,
+                Math.PI * 2
+            );
+            gameCtx.fill();
+
+            // Draw chaser (rule AI)
+            const [cx, cy] = currentGameState.chaser_pos;
+            gameCtx.fillStyle = colors.orange;
+            gameCtx.beginPath();
+            gameCtx.arc(
+                cy * cellSize + cellSize / 2,
+                cx * cellSize + cellSize / 2,
+                agentRadius,
+                0,
+                Math.PI * 2
+            );
+            gameCtx.fill();
+
+            // Draw vision range highlight (glow effect instead of fog)
+            const viewSize = 31;  // Local view size
+            const viewRadius = (viewSize / 2) * cellSize;
+            const evaderCenterX = ey * cellSize + cellSize / 2;
+            const evaderCenterY = ex * cellSize + cellSize / 2;
+
+            // Create radial gradient for glow effect
+            gameCtx.save();
+            gameCtx.globalCompositeOperation = 'lighter';
+
+            const glowGradient = gameCtx.createRadialGradient(
+                evaderCenterX, evaderCenterY, 0,
+                evaderCenterX, evaderCenterY, viewRadius
+            );
+            glowGradient.addColorStop(0, 'rgba(120, 140, 93, 0.15)');   // Center glow (green tint)
+            glowGradient.addColorStop(0.5, 'rgba(120, 140, 93, 0.08)'); // Mid
+            glowGradient.addColorStop(0.8, 'rgba(120, 140, 93, 0.03)'); // Fade
+            glowGradient.addColorStop(1, 'rgba(120, 140, 93, 0)');      // Edge transparent
+
+            gameCtx.fillStyle = glowGradient;
+            gameCtx.beginPath();
+            gameCtx.arc(evaderCenterX, evaderCenterY, viewRadius, 0, Math.PI * 2);
+            gameCtx.fill();
+            gameCtx.restore();
+
+            // Draw vision range indicator (subtle circle)
+            gameCtx.strokeStyle = 'rgba(120, 140, 93, 0.4)';
+            gameCtx.lineWidth = 2;
+            gameCtx.setLineDash([5, 5]);
+            gameCtx.beginPath();
+            gameCtx.arc(evaderCenterX, evaderCenterY, viewRadius, 0, Math.PI * 2);
+            gameCtx.stroke();
+            gameCtx.setLineDash([]);
+        }
+
+        // Draw network visualization
+        function drawNetwork() {
+            if (!networkInfo) return;
+
+            const canvas = networkCanvas;
+            const ctx = networkCtx;
+            const width = canvas.width = canvas.offsetWidth;
+            const height = canvas.height = canvas.offsetHeight;
+
+            ctx.fillStyle = colors.dark;
+            ctx.fillRect(0, 0, width, height);
+
+            const layers = networkInfo.layers;
+            const layerSpacing = width / (layers.length + 1);
+
+            // Draw connections and nodes
+            layers.forEach((layer, i) => {
+                const x = layerSpacing * (i + 1);
+                const nodeCount = Math.min(layer.size, 10);
+                const nodeSpacing = height / (nodeCount + 1);
+
+                // Draw connections to next layer
+                if (i < layers.length - 1) {
+                    const nextLayer = layers[i + 1];
+                    const nextX = layerSpacing * (i + 2);
+                    const nextNodeCount = Math.min(nextLayer.size, 10);
+                    const nextNodeSpacing = height / (nextNodeCount + 1);
+
+                    ctx.strokeStyle = colors.border;
+                    ctx.lineWidth = 0.5;
+
+                    for (let j = 0; j < nodeCount; j++) {
+                        for (let k = 0; k < nextNodeCount; k++) {
+                            ctx.beginPath();
+                            ctx.moveTo(x, nodeSpacing * (j + 1));
+                            ctx.lineTo(nextX, nextNodeSpacing * (k + 1));
+                            ctx.stroke();
+                        }
+                    }
+                }
+
+                // Draw nodes
+                for (let j = 0; j < nodeCount; j++) {
+                    const y = nodeSpacing * (j + 1);
+
+                    // Node glow
+                    const gradient = ctx.createRadialGradient(x, y, 0, x, y, 15);
+                    gradient.addColorStop(0, 'rgba(217, 119, 87, 0.3)');
+                    gradient.addColorStop(1, 'rgba(217, 119, 87, 0)');
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 15, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Node circle
+                    ctx.fillStyle = colors.orange;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Layer label
+                ctx.fillStyle = colors.midGray;
+                ctx.font = '10px Noto Sans SC';
+                ctx.textAlign = 'center';
+                ctx.fillText(layer.name, x, height - 10);
+                ctx.fillText(`(${layer.size})`, x, height - 0);
+            });
+
+            // Total params
+            ctx.fillStyle = '#4d4d4a';
+            ctx.font = '11px Noto Sans SC';
+            ctx.textAlign = 'right';
+            ctx.fillText(`参数总量: ${networkInfo.total_params.toLocaleString()}`, width - 10, 15);
+        }
+
+        // Update statistics display
+        function updateStats(stats) {
+            document.getElementById('avgReward').textContent = stats.avg_reward.toFixed(1);
+            document.getElementById('avgLength').textContent = Math.round(stats.avg_length);
+            document.getElementById('totalSteps').textContent = stats.total_steps.toLocaleString();
+            document.getElementById('entropy').textContent = stats.avg_entropy.toFixed(3);
+        }
+
+        // Update charts with new data point
+        function updateCharts(stats) {
+            const episode = stats.episode;
+
+            // Update reward chart
+            rewardChart.data.labels.push(episode);
+            rewardChart.data.datasets[0].data.push(stats.avg_reward);
+
+            // Keep only last 200 points
+            if (rewardChart.data.labels.length > 200) {
+                rewardChart.data.labels.shift();
+                rewardChart.data.datasets[0].data.shift();
+            }
+            rewardChart.update('none');
+
+            // Update apples chart
+            survivalChart.data.labels.push(episode);
+            survivalChart.data.datasets[0].data.push(stats.avg_apples);
+
+            if (survivalChart.data.labels.length > 200) {
+                survivalChart.data.labels.shift();
+                survivalChart.data.datasets[0].data.shift();
+            }
+            survivalChart.update('none');
+        }
+
+        // Update charts from history
+        function updateChartsFromHistory(history) {
+            // Reward chart
+            const rewardLabels = history.episode_rewards.map((_, i) => i + 1);
+            rewardChart.data.labels = rewardLabels.slice(-200);
+            rewardChart.data.datasets[0].data = history.episode_rewards.slice(-200);
+            rewardChart.update('none');
+
+            // Apples chart
+            survivalChart.data.labels = rewardLabels.slice(-200);
+            survivalChart.data.datasets[0].data = (history.apples_per_episode || []).slice(-200);
+            survivalChart.update('none');
+        }
+
+        // Update model list
+        function updateModelList(models) {
+            const listEl = document.getElementById('modelList');
+
+            if (!models || models.length === 0) {
+                listEl.innerHTML = '<div style="color: #7a7870; font-size: 0.9em;">暂无保存的模型</div>';
+                return;
+            }
+
+            listEl.innerHTML = models.map(model => `
+                <div class="model-item">
+                    <span class="model-name">${model.name}</span>
+                    <div class="model-actions">
+                        <button onclick="loadModel('${model.name}')">加载</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Update UI state
+        function updateUIState() {
+            const startBtn = document.getElementById('startBtn');
+            const pauseBtn = document.getElementById('pauseBtn');
+            const stopBtn = document.getElementById('stopBtn');
+            const saveBtn = document.getElementById('saveBtn');
+            const demoBtn = document.getElementById('demoBtn');
+            const trainingDot = document.getElementById('trainingDot');
+            const trainingStatus = document.getElementById('trainingStatus');
+
+            if (isDemo) {
+                // Demo running state
+                startBtn.disabled = true;
+                pauseBtn.disabled = true;
+                stopBtn.disabled = true;
+                saveBtn.disabled = true;
+                demoBtn.disabled = true;
+                demoBtn.textContent = 'Demo...';
+                trainingDot.classList.add('training');
+                trainingStatus.textContent = 'Demo';
+            } else if (isTraining) {
+                // Training state
+                startBtn.disabled = true;
+                pauseBtn.disabled = false;
+                stopBtn.disabled = false;
+                saveBtn.disabled = false;
+                demoBtn.disabled = true;
+                demoBtn.textContent = 'Demo';
+
+                if (isPaused) {
+                    pauseBtn.textContent = 'Resume';
+                    trainingDot.classList.remove('training');
+                    trainingStatus.textContent = 'Paused';
+                } else {
+                    pauseBtn.textContent = 'Pause';
+                    trainingDot.classList.add('training');
+                    trainingStatus.textContent = 'Training';
+                }
+            } else {
+                // Idle state
+                startBtn.disabled = false;
+                pauseBtn.disabled = true;
+                stopBtn.disabled = true;
+                saveBtn.disabled = true;
+                demoBtn.disabled = !hasModelLoaded;
+                demoBtn.textContent = 'Demo';
+                trainingDot.classList.remove('training');
+                trainingStatus.textContent = 'Idle';
+            }
+        }
+
+        // Send command to server
+        function sendCommand(command, data = {}) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ command, ...data }));
+            }
+        }
+
+        // Load model
+        function loadModel(name) {
+            console.log('Loading model:', name);
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                alert('WebSocket is not connected');
+                return;
+            }
+            sendCommand('load_model', { name });
+        }
+        // Make loadModel available globally for onclick handlers
+        window.loadModel = loadModel;
+
+        // Event listeners
+        document.getElementById('startBtn').addEventListener('click', () => {
+            sendCommand('start_training');
+        });
+
+        document.getElementById('pauseBtn').addEventListener('click', () => {
+            if (isPaused) {
+                sendCommand('resume_training');
+            } else {
+                sendCommand('pause_training');
+            }
+        });
+
+        document.getElementById('stopBtn').addEventListener('click', () => {
+            sendCommand('stop_training');
+        });
+
+        document.getElementById('saveBtn').addEventListener('click', () => {
+            const name = prompt('请输入模型名称:', `model_${Date.now()}`);
+            if (name) {
+                sendCommand('save_model', { name });
+            }
+        });
+
+        document.getElementById('demoBtn').addEventListener('click', () => {
+            sendCommand('play_demo');
+        });
+
+        document.getElementById('refreshModelsBtn').addEventListener('click', () => {
+            sendCommand('get_models');
+        });
+
+        document.getElementById('speedSlider').addEventListener('input', (e) => {
+            const speed = parseFloat(e.target.value);
+            document.getElementById('speedValue').textContent = speed + 'x';
+            sendCommand('set_speed', { speed });
+        });
+
+        // Initialize
+        window.addEventListener('load', () => {
+            initCharts();
+            connect();
+
+            // Draw empty game state
+            drawGame();
+
+            // Handle window resize
+            window.addEventListener('resize', () => {
+                drawNetwork();
+            });
+        });
+    </script>
+</body>
+</html>
