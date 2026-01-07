@@ -118,6 +118,10 @@ class GameEnv:
 
     def _place_obstacles(self):
         """Place obstacles on the grid."""
+        # Skip obstacle placement if grid is too small (need at least 3x3 for obstacles)
+        if self.grid_size < 3:
+            return
+
         placed = 0
         attempts = 0
         max_attempts = 1000
@@ -137,7 +141,8 @@ class GameEnv:
         max_attempts = 100
 
         while attempts < max_attempts:
-            if prefer_region:
+            # Check if prefer_region is valid (has positive range)
+            if prefer_region and prefer_region[1] > prefer_region[0] and prefer_region[3] > prefer_region[2]:
                 x = random.randint(prefer_region[0], prefer_region[1] - 1)
                 y = random.randint(prefer_region[2], prefer_region[3] - 1)
                 x = max(0, min(x, self.grid_size - 1))
@@ -355,16 +360,26 @@ class GameEnv:
             reward += self.config.valid_move_reward
 
         # Stuck penalty (staying in same position) - sequence based
+        # Note: Only apply stuck penalty if the move was valid but position didn't change
+        # (e.g., some external factor). Wall hits already have their own penalty.
         if self.evader_pos == self.prev_evader_pos:
-            self.consecutive_stuck += 1
-            seq = self.config.stuck_penalty_sequence
-            if self.consecutive_stuck <= len(seq):
-                # Apply penalty from sequence
-                reward += seq[self.consecutive_stuck - 1]
+            if valid_move:
+                # Valid move but still in same position - this shouldn't happen normally
+                # but could occur in future game mechanics
+                self.consecutive_stuck += 1
+                seq = self.config.stuck_penalty_sequence
+                if self.consecutive_stuck <= len(seq):
+                    reward += seq[self.consecutive_stuck - 1]
+                else:
+                    self.done = True
+                    reward += self.config.stuck_end_penalty
             else:
-                # Exceeded sequence - end episode
-                self.done = True
-                reward += self.config.stuck_end_penalty
+                # Invalid move (wall hit) - already penalized, but track stuck count
+                # for ending episode if stuck too long
+                self.consecutive_stuck += 1
+                if self.consecutive_stuck > len(self.config.stuck_penalty_sequence):
+                    self.done = True
+                    reward += self.config.stuck_end_penalty
         else:
             self.consecutive_stuck = 0
 
