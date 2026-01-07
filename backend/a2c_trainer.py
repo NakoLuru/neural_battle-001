@@ -637,6 +637,10 @@ class A2CTrainer:
             # Recreate environment with loaded config
             self.env = GameEnv(self.game_config)
 
+        # Restore train config if available (important for hidden_size match)
+        if 'train_config' in checkpoint:
+            self.train_config = checkpoint['train_config']
+
         # Check if we need to switch network type
         saved_use_attention = checkpoint.get('use_attention', False)
         if saved_use_attention != self.use_attention:
@@ -724,7 +728,7 @@ if __name__ == "__main__":
             stats = trainer.get_training_stats()
             print(f"Episode {stats['episode']}: "
                   f"Avg Reward = {stats['avg_reward']:.2f}, "
-                  f"Survival Rate = {stats['survival_rate']:.2%}")
+                  f"Avg Apples = {stats['avg_apples']:.2f}")
 
     # Save model
     trainer.save_model("models/test_model.pt")
