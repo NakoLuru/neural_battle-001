@@ -194,7 +194,9 @@ class GameEnv:
     def _get_nearest_apple(self) -> List[int]:
         """Get the nearest apple position to evader (returns a copy)."""
         if not self.apple_positions:
-            return [0, 0]  # Fallback
+            # Fallback to evader position (distance=0, neutral direction)
+            # This is safer than [0,0] which might be an obstacle
+            return self.evader_pos.copy()
         nearest = min(self.apple_positions,
                       key=lambda p: self._manhattan_distance(self.evader_pos, p))
         return nearest.copy()  # Return copy to avoid modifying original
