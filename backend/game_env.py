@@ -192,12 +192,12 @@ class GameEnv:
         raise RuntimeError("No empty position found on grid")
 
     def _get_nearest_apple(self) -> List[int]:
-        """Get the nearest apple position to evader."""
+        """Get the nearest apple position to evader (returns a copy)."""
         if not self.apple_positions:
             return [0, 0]  # Fallback
         nearest = min(self.apple_positions,
                       key=lambda p: self._manhattan_distance(self.evader_pos, p))
-        return nearest
+        return nearest.copy()  # Return copy to avoid modifying original
 
     def _get_nearest_apple_distance(self) -> int:
         """Get distance to nearest apple."""
@@ -227,30 +227,35 @@ class GameEnv:
         min_dist = max(3, self.grid_size // 5)  # ~15 for 75x75
         max_dist = max(5, self.grid_size // 3)  # ~25 for 75x75
 
+        # Build exclusion list: evader, chaser, and existing apples
+        exclude_positions = [self.evader_pos, self.chaser_pos]
+        if hasattr(self, 'apple_positions'):
+            exclude_positions.extend(self.apple_positions)
+
         candidates = []
         for x in range(self.grid_size):
             for y in range(self.grid_size):
                 if self.grid[x, y] == 0:  # Empty cell
                     dist = abs(x - cx) + abs(y - cy)  # Manhattan distance
                     if min_dist <= dist <= max_dist:
-                        # Not on evader or chaser
-                        if [x, y] != self.evader_pos and [x, y] != self.chaser_pos:
+                        # Not on evader, chaser, or existing apples
+                        if [x, y] not in exclude_positions:
                             candidates.append([x, y])
 
         if candidates:
             return random.choice(candidates)
 
-        # Fallback: any empty position near chaser
+        # Fallback: any empty position near chaser (also excluding existing apples)
         for dist in range(1, self.grid_size):
             for x in range(self.grid_size):
                 for y in range(self.grid_size):
                     if self.grid[x, y] == 0:
                         if abs(x - cx) + abs(y - cy) <= dist:
-                            if [x, y] != self.evader_pos and [x, y] != self.chaser_pos:
+                            if [x, y] not in exclude_positions:
                                 return [x, y]
 
         # Ultimate fallback
-        return self._find_empty_position_excluding([self.evader_pos, self.chaser_pos])
+        return self._find_empty_position_excluding(exclude_positions)
 
     def _get_single_frame(self) -> np.ndarray:
         """Get a single frame of state (without stacking)."""
@@ -573,9 +578,9 @@ class GameEnv:
         return {
             'grid_size': self.grid_size,
             'obstacles': self.grid.tolist(),
-            'evader_pos': self.evader_pos,
-            'chaser_pos': self.chaser_pos,
-            'apple_pos': self.apple_pos,  # Nearest apple (backward compat)
+            'evader_pos': self.evader_pos.copy(),
+            'chaser_pos': self.chaser_pos.copy(),
+            'apple_pos': self.apple_pos.copy() if self.apple_pos else None,  # Nearest apple (backward compat)
             'apple_positions': [pos.copy() for pos in self.apple_positions],  # All apples
             'steps': self.steps,
             'done': self.done,
