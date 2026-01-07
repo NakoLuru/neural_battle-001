@@ -316,6 +316,29 @@ class GameEnv:
         # Move evader
         valid_move = self._move_evader(action)
 
+        # Check if evader moved into chaser's position (caught immediately)
+        # This prevents the evader from "passing through" the chaser
+        if self.evader_pos == self.chaser_pos:
+            self.done = True
+            self.caught = True
+            reward += self.config.caught_penalty
+            self.total_reward += reward
+            self.prev_evader_pos = self.evader_pos.copy()
+            info = {
+                'steps': self.steps,
+                'caught': self.caught,
+                'evader_pos': self.evader_pos.copy(),
+                'chaser_pos': self.chaser_pos.copy(),
+                'apple_pos': self.apple_pos.copy(),
+                'apples_eaten': self.apples_eaten,
+                'ate_apple': False,
+                'total_reward': self.total_reward,
+                'consecutive_wall_hits': self.consecutive_wall_hits,
+                'consecutive_stuck': self.consecutive_stuck,
+            }
+            self._update_frame_history()
+            return self._get_state(), reward, self.done, info
+
         # Wall hit penalty with consecutive multiplier
         if not valid_move:
             self.consecutive_wall_hits = min(
