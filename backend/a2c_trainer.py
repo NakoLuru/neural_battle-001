@@ -27,9 +27,226 @@ class TrainingConfig:
     hidden_size: int = 256  # Larger for complex state (3908 dim)
 
 
+class SpatialAttention(nn.Module):
+    """
+    Spatial Attention module for local view.
+    Learns to focus on important regions (chaser, apple, obstacles).
+    """
+
+    def __init__(self, in_channels: int):
+        super().__init__()
+        # Attention weight generator
+        self.attention_conv = nn.Sequential(
+            nn.Conv2d(in_channels, 32, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(32, 1, kernel_size=1),  # Single channel attention map
+        )
+
+    def forward(self, x: torch.Tensor):
+        """
+        Args:
+            x: (batch, channels, H, W)
+        Returns:
+            attended: weighted features
+            attention_weights: (batch, H, W) attention map for visualization
+        """
+        # Generate attention weights
+        attn = self.attention_conv(x)  # (batch, 1, H, W)
+        attn_weights = torch.softmax(attn.view(attn.size(0), -1), dim=-1)
+        attn_weights = attn_weights.view(attn.size(0), 1, x.size(2), x.size(3))
+
+        # Apply attention
+        attended = x * attn_weights
+
+        return attended, attn_weights.squeeze(1)  # (batch, H, W)
+
+
+class SpatialAttentionActorCritic(nn.Module):
+    """
+    Actor-Critic with Spatial Attention on local view.
+    Outputs attention weights for visualization.
+    """
+
+    def __init__(self, state_dim: int, action_dim: int, hidden_size: int = 256,
+                 view_size: int = 31, n_frames: int = 4):
+        super().__init__()
+
+        self.state_dim = state_dim
+        self.action_dim = action_dim
+        self.hidden_size = hidden_size
+        self.view_size = view_size
+        self.n_frames = n_frames
+
+        # Position features: 16 per frame (6 pos + 4 dir + 2 dist + 4 border)
+        self.pos_dim = 16
+        self.spatial_dim = view_size * view_size  # 961
+
+        # CNN for spatial features (processes local view)
+        self.spatial_encoder = nn.Sequential(
+            nn.Conv2d(n_frames, 32, kernel_size=5, stride=2, padding=2),  # 31->16
+            nn.ReLU(),
+            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),  # 16->8
+            nn.ReLU(),
+        )
+
+        # Spatial attention module
+        self.spatial_attention = SpatialAttention(64)
+
+        # Calculate CNN output size
+        self.cnn_output_size = 64 * 8 * 8  # 4096
+
+        # Position feature encoder
+        self.pos_encoder = nn.Sequential(
+            nn.Linear(self.pos_dim * n_frames, 128),
+            nn.ReLU(),
+        )
+
+        # Feature fusion
+        fusion_input_size = self.cnn_output_size + 128
+        self.fusion = nn.Sequential(
+            nn.Linear(fusion_input_size, hidden_size),
+            nn.ReLU(),
+            nn.Linear(hidden_size, hidden_size),
+            nn.ReLU(),
+        )
+
+        # Actor head (policy)
+        self.actor = nn.Sequential(
+            nn.Linear(hidden_size, hidden_size // 2),
+            nn.ReLU(),
+            nn.Linear(hidden_size // 2, action_dim),
+        )
+
+        # Critic head (value)
+        self.critic = nn.Sequential(
+            nn.Linear(hidden_size, hidden_size // 2),
+            nn.ReLU(),
+            nn.Linear(hidden_size // 2, 1),
+        )
+
+        # Store last attention for visualization
+        self.last_attention = None
+
+    def _parse_state(self, state: torch.Tensor):
+        """Parse state into position features and spatial features."""
+        batch_size = state.size(0) if state.dim() > 1 else 1
+        if state.dim() == 1:
+            state = state.unsqueeze(0)
+
+        # Each frame: 16 pos features + 961 spatial features = 977
+        frame_size = self.pos_dim + self.spatial_dim
+
+        pos_features = []
+        spatial_features = []
+
+        for i in range(self.n_frames):
+            start = i * frame_size
+            pos_features.append(state[:, start:start + self.pos_dim])
+            spatial_features.append(state[:, start + self.pos_dim:start + frame_size])
+
+        # Stack position features: (batch, n_frames * pos_dim)
+        pos = torch.cat(pos_features, dim=1)
+
+        # Stack spatial features: (batch, n_frames, H, W)
+        spatial = torch.stack(spatial_features, dim=1)
+        spatial = spatial.view(batch_size, self.n_frames, self.view_size, self.view_size)
+
+        return pos, spatial
+
+    def forward(self, state: torch.Tensor, return_attention: bool = False):
+        """Forward pass with optional attention output."""
+        pos, spatial = self._parse_state(state)
+
+        # Encode position features
+        pos_encoded = self.pos_encoder(pos)
+
+        # Encode spatial features with CNN
+        spatial_encoded = self.spatial_encoder(spatial)
+
+        # Apply spatial attention
+        attended, attention_weights = self.spatial_attention(spatial_encoded)
+        self.last_attention = attention_weights.detach()
+
+        # Flatten spatial features
+        spatial_flat = attended.view(attended.size(0), -1)
+
+        # Fuse features
+        fused = torch.cat([spatial_flat, pos_encoded], dim=1)
+        features = self.fusion(fused)
+
+        # Output heads
+        action_logits = self.actor(features)
+        value = self.critic(features)
+
+        if return_attention:
+            return action_logits, value, attention_weights
+        return action_logits, value
+
+    def get_action(self, state: torch.Tensor, deterministic: bool = False):
+        """Get action from policy with attention."""
+        action_logits, value, attention = self.forward(state, return_attention=True)
+        probs = F.softmax(action_logits, dim=-1)
+        dist = torch.distributions.Categorical(probs)
+
+        if deterministic:
+            action = probs.argmax(dim=-1)
+        else:
+            action = dist.sample()
+
+        log_prob = dist.log_prob(action)
+        entropy = dist.entropy()
+
+        return action, log_prob, value.squeeze(-1), entropy
+
+    def get_attention_map(self, state: torch.Tensor) -> np.ndarray:
+        """Get attention map for visualization (upscaled to view_size)."""
+        with torch.no_grad():
+            _, _, attention = self.forward(state.unsqueeze(0) if state.dim() == 1 else state,
+                                           return_attention=True)
+            # attention shape: (batch, 8, 8) - from CNN output
+            # Upsample to original view size (31, 31)
+            attention_upscaled = F.interpolate(
+                attention.unsqueeze(1),  # (batch, 1, 8, 8)
+                size=(self.view_size, self.view_size),
+                mode='bilinear',
+                align_corners=False
+            ).squeeze(1)  # (batch, 31, 31)
+
+            return attention_upscaled[0].cpu().numpy()
+
+    def evaluate_actions(self, states: torch.Tensor, actions: torch.Tensor):
+        """Evaluate actions for training."""
+        action_logits, values = self.forward(states)
+        probs = F.softmax(action_logits, dim=-1)
+        dist = torch.distributions.Categorical(probs)
+
+        log_probs = dist.log_prob(actions)
+        entropy = dist.entropy()
+
+        return log_probs, values.squeeze(-1), entropy
+
+    def get_network_info(self) -> Dict:
+        """Get network structure info for visualization."""
+        return {
+            'type': 'SpatialAttentionActorCritic',
+            'layers': [
+                {'name': 'input_pos', 'size': self.pos_dim * self.n_frames},
+                {'name': 'input_spatial', 'size': f'{self.n_frames}x{self.view_size}x{self.view_size}'},
+                {'name': 'cnn_encoder', 'size': '64x8x8'},
+                {'name': 'spatial_attention', 'size': '8x8'},
+                {'name': 'pos_encoder', 'size': 128},
+                {'name': 'fusion', 'size': self.hidden_size},
+                {'name': 'actor_output', 'size': self.action_dim},
+                {'name': 'critic_output', 'size': 1},
+            ],
+            'total_params': sum(p.numel() for p in self.parameters()),
+            'has_attention': True,
+        }
+
+
 class ActorCritic(nn.Module):
     """
-    Actor-Critic neural network.
+    Actor-Critic neural network (original MLP version).
     - Actor: outputs action probabilities
     - Critic: outputs state value
     """
@@ -123,21 +340,32 @@ class A2CTrainer:
         self,
         game_config: Optional[GameConfig] = None,
         train_config: Optional[TrainingConfig] = None,
-        device: str = 'cpu'
+        device: str = 'cpu',
+        use_attention: bool = True  # Use attention network by default
     ):
         self.game_config = game_config or GameConfig()
         self.train_config = train_config or TrainingConfig()
         self.device = torch.device(device)
+        self.use_attention = use_attention
 
         # Create environment
         self.env = GameEnv(self.game_config)
 
-        # Create network
-        self.network = ActorCritic(
-            state_dim=self.env.state_dim,
-            action_dim=self.env.action_dim,
-            hidden_size=self.train_config.hidden_size
-        ).to(self.device)
+        # Create network (attention or original MLP)
+        if use_attention:
+            self.network = SpatialAttentionActorCritic(
+                state_dim=self.env.state_dim,
+                action_dim=self.env.action_dim,
+                hidden_size=self.train_config.hidden_size,
+                view_size=self.env.view_size,
+                n_frames=self.env.n_frames
+            ).to(self.device)
+        else:
+            self.network = ActorCritic(
+                state_dim=self.env.state_dim,
+                action_dim=self.env.action_dim,
+                hidden_size=self.train_config.hidden_size
+            ).to(self.device)
 
         # Optimizer
         self.optimizer = optim.Adam(
@@ -217,13 +445,21 @@ class A2CTrainer:
 
             # Callback for real-time visualization
             if self.on_step_callback:
-                self.on_step_callback({
+                callback_data = {
                     'game_state': self.env.get_game_state(),
                     'action': action,
                     'reward': reward,
                     'value': value,
                     'total_steps': self.total_steps,
-                })
+                }
+                # Add attention map if using attention network
+                if self.use_attention and hasattr(self.network, 'get_attention_map'):
+                    attention_map = self.network.get_attention_map(state)
+                    # Convert to list for JSON serialization, downsample for efficiency
+                    # Attention is relative to evader's view (31x31 centered on evader)
+                    callback_data['attention_map'] = attention_map.tolist()
+                    callback_data['attention_center'] = self.env.evader_pos.copy()
+                self.on_step_callback(callback_data)
 
             state = torch.FloatTensor(next_state).to(self.device)
 
@@ -349,6 +585,32 @@ class A2CTrainer:
 
             return action.item()
 
+    def get_action_with_attention(self, state: np.ndarray, deterministic: bool = False) -> Dict:
+        """Get action with attention map for visualization."""
+        with torch.no_grad():
+            state_t = torch.FloatTensor(state).unsqueeze(0).to(self.device)
+            action_logits, value = self.network(state_t)
+            probs = torch.softmax(action_logits, dim=-1)
+
+            if deterministic:
+                action = probs.argmax(dim=-1)
+            else:
+                dist = torch.distributions.Categorical(probs)
+                action = dist.sample()
+
+            result = {
+                'action': action.item(),
+                'value': value.item(),
+                'probs': probs.cpu().numpy().flatten().tolist(),
+            }
+
+            # Add attention map if using attention network
+            if self.use_attention and hasattr(self.network, 'get_attention_map'):
+                attention_map = self.network.get_attention_map(state_t)
+                result['attention_map'] = attention_map.tolist()
+
+            return result
+
     def save_model(self, path: str):
         """Save model to file."""
         path = Path(path)
@@ -362,6 +624,7 @@ class A2CTrainer:
             'history': self.history,
             'game_config': self.game_config,
             'train_config': self.train_config,
+            'use_attention': self.use_attention,  # Save network type
         }, path)
 
     def load_model(self, path: str):
@@ -374,6 +637,32 @@ class A2CTrainer:
             # Recreate environment with loaded config
             self.env = GameEnv(self.game_config)
 
+        # Check if we need to switch network type
+        saved_use_attention = checkpoint.get('use_attention', False)
+        if saved_use_attention != self.use_attention:
+            print(f"Switching network type: use_attention={saved_use_attention}")
+            self.use_attention = saved_use_attention
+            # Recreate network with correct type
+            if self.use_attention:
+                self.network = SpatialAttentionActorCritic(
+                    state_dim=self.env.state_dim,
+                    action_dim=self.env.action_dim,
+                    hidden_size=self.train_config.hidden_size,
+                    view_size=self.env.view_size,
+                    n_frames=self.env.n_frames
+                ).to(self.device)
+            else:
+                self.network = ActorCritic(
+                    state_dim=self.env.state_dim,
+                    action_dim=self.env.action_dim,
+                    hidden_size=self.train_config.hidden_size
+                ).to(self.device)
+            # Recreate optimizer
+            self.optimizer = optim.Adam(
+                self.network.parameters(),
+                lr=self.train_config.learning_rate
+            )
+
         self.network.load_state_dict(checkpoint['network_state_dict'])
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
 
@@ -384,7 +673,7 @@ class A2CTrainer:
 
         # Set network to eval mode for inference
         self.network.eval()
-        print(f"Model loaded: episode={self.episode}, steps={self.total_steps}, device={self.device}")
+        print(f"Model loaded: episode={self.episode}, steps={self.total_steps}, attention={self.use_attention}")
 
     def get_training_stats(self) -> Dict:
         """Get current training statistics."""

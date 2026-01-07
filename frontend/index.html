@@ -418,6 +418,16 @@
                         <div class="legend-color obstacle"></div>
                         <span>障碍物</span>
                     </div>
+                    <div class="legend-item">
+                        <div class="legend-color" style="background: linear-gradient(90deg, #0000ff, #ffff00, #ff0000);"></div>
+                        <span>注意力热力图</span>
+                    </div>
+                </div>
+                <div class="attention-toggle" style="margin-top: 8px;">
+                    <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                        <input type="checkbox" id="attentionToggle" checked style="cursor: pointer;">
+                        <span style="color: #b0aea5; font-size: 0.85em;">显示AI注意力</span>
+                    </label>
                 </div>
                 <div class="game-info">
                     <div class="game-info-item">
@@ -506,6 +516,11 @@
         let hasModelLoaded = false;
         let currentGameState = null;
         let networkInfo = null;
+
+        // Attention visualization
+        let currentAttentionMap = null;
+        let attentionCenter = null;
+        let showAttention = true;  // Toggle for attention overlay
 
         // Canvas contexts
         const gameCanvas = document.getElementById('gameCanvas');
@@ -679,6 +694,11 @@
 
                 case 'game_step':
                     currentGameState = message.data.game_state;
+                    // Store attention data if available
+                    if (message.data.attention_map) {
+                        currentAttentionMap = message.data.attention_map;
+                        attentionCenter = message.data.attention_center;
+                    }
                     drawGame();
                     document.getElementById('stepNum').textContent = message.data.total_steps;
                     if (currentGameState.apples_eaten !== undefined) {
@@ -808,6 +828,72 @@
                         );
                     }
                 }
+            }
+
+            // Draw attention heatmap if available
+            if (showAttention && currentAttentionMap && attentionCenter) {
+                const viewSize = currentAttentionMap.length;  // 31x31
+                const halfView = Math.floor(viewSize / 2);
+                const [ex, ey] = attentionCenter;
+
+                // Find max attention value for normalization
+                let maxAttn = 0;
+                for (let i = 0; i < viewSize; i++) {
+                    for (let j = 0; j < viewSize; j++) {
+                        if (currentAttentionMap[i][j] > maxAttn) {
+                            maxAttn = currentAttentionMap[i][j];
+                        }
+                    }
+                }
+
+                // Draw attention overlay
+                gameCtx.save();
+                gameCtx.globalAlpha = 0.6;
+
+                for (let i = 0; i < viewSize; i++) {
+                    for (let j = 0; j < viewSize; j++) {
+                        // Convert local view coordinates to grid coordinates
+                        const gridX = ex - halfView + i;
+                        const gridY = ey - halfView + j;
+
+                        // Skip if out of bounds
+                        if (gridX < 0 || gridX >= gridSize || gridY < 0 || gridY >= gridSize) {
+                            continue;
+                        }
+
+                        const attnValue = currentAttentionMap[i][j];
+                        const normalizedAttn = maxAttn > 0 ? attnValue / maxAttn : 0;
+
+                        // Only draw cells with significant attention
+                        if (normalizedAttn > 0.1) {
+                            // Color gradient: blue (low) -> yellow (mid) -> red (high)
+                            let r, g, b;
+                            if (normalizedAttn < 0.5) {
+                                // Blue to Yellow
+                                const t = normalizedAttn * 2;
+                                r = Math.floor(255 * t);
+                                g = Math.floor(255 * t);
+                                b = Math.floor(255 * (1 - t));
+                            } else {
+                                // Yellow to Red
+                                const t = (normalizedAttn - 0.5) * 2;
+                                r = 255;
+                                g = Math.floor(255 * (1 - t));
+                                b = 0;
+                            }
+
+                            gameCtx.fillStyle = `rgba(${r}, ${g}, ${b}, ${normalizedAttn * 0.7})`;
+                            gameCtx.fillRect(
+                                gridY * cellSize,
+                                gridX * cellSize,
+                                cellSize,
+                                cellSize
+                            );
+                        }
+                    }
+                }
+
+                gameCtx.restore();
             }
 
             // Calculate radii with minimum values to prevent negative radius errors
@@ -1139,6 +1225,11 @@
             const speed = parseFloat(e.target.value);
             document.getElementById('speedValue').textContent = speed + 'x';
             sendCommand('set_speed', { speed });
+        });
+
+        document.getElementById('attentionToggle').addEventListener('change', (e) => {
+            showAttention = e.target.checked;
+            drawGame();  // Redraw to show/hide attention
         });
 
         // Initialize
